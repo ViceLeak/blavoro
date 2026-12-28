@@ -18,6 +18,16 @@ for nom_patch in ("changer-instance.patch", "mise-a-jour.patch"):
     subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=s.d, input=patch, check=True)
     s.modifies.update(re.findall(r"^\+\+\+ b/(.+)$", patch.decode(), flags=re.M))
 
+# En mode hors ligne, le gestionnaire de modules ne journalise pas la version servie.
+# Publier la version lue dans renderer/version.json pour le test de démarrage.
+ancre = "\tlet launchBlocked = false;"
+s.remplacer(f"{PC}/src/main/Bootstrap.ts", (ancre, """\tif (!modulesEnabled && HAS_OFFLINE_RENDERER && BUNDLED_RENDERER_VERSION) {
+\t\tlogger.info(
+\t\t\t`Serving the renderer: source=bundled version=${BUNDLED_RENDERER_VERSION} bundled=${BUNDLED_RENDERER_VERSION}`,
+\t\t);
+\t}
+""" + ancre))
+
 # 1. Le serveur « officiel » de l'appli devient celui de BLAVORO.
 f = "fluxer_common/js/fluxer-instance-bootstrap/src/OfficialInstance.ts"
 t = s.lire(f)
