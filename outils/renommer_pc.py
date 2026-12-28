@@ -3,7 +3,7 @@
 
 Usage : python3 outils/renommer_pc.py dossier_de_fluxer
 """
-import re, sys
+import re, sys, subprocess
 from commun import *
 
 s = Source(sys.argv[1])
@@ -11,6 +11,11 @@ WIN = CFG["id_windows"]
 SITE = f"https://{DOMAINE}"
 PC = "fluxer_desktop"
 APP = "fluxer_app/src"
+
+# Utiliser le sélecteur natif uniquement sur l'écran de connexion Windows.
+patch = (RACINE / "outils/changer-instance.patch").read_bytes().replace(b"\r\n", b"\n")
+subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=s.d, input=patch, check=True)
+s.modifies.update(re.findall(r"^\+\+\+ b/(.+)$", patch.decode(), flags=re.M))
 
 # 1. Le serveur « officiel » de l'appli devient celui de BLAVORO.
 f = "fluxer_common/js/fluxer-instance-bootstrap/src/OfficialInstance.ts"
@@ -55,12 +60,7 @@ s.remplacer(f"{PC}/src/common/DesktopIdentity.ts",
 s.remplacer(f"{PC}/src/common/UserDataPath.ts", ("stable: 'fluxer'", f"stable: '{WIN}'"))
 s.remplacer(f"{PC}/scripts/release-check.mjs",
             ("stable: 'fluxer'", f"stable: '{WIN}-distro'"),
-            ("/^fluxer/iu", f"/^{NOM}/iu"),
-            # Sans mises à jour (FLUXER_OFFLINE), l'appli n'écrit jamais « Serving the renderer » dans son journal.
-            # L'essai se fie alors à la version chargée par la fenêtre et à celle qu'elle annonce.
-            ("served: served == null ? null :",
-             "served: served == null ? reportedVersion == null ? null : "
-             "{source: 'bundled', version: reportedVersion, bundled: 'none'} :"))
+            ("/^fluxer/iu", f"/^{NOM}/iu"))
 s.remplacer(f"{PC}/src/main/FluxerAudioIdentity.ts",
             ("FALLBACK_PRODUCT_NAMES = ['Fluxer',", f"FALLBACK_PRODUCT_NAMES = ['{NOM}', 'Fluxer',"))
 s.remplacer(f"{PC}/electron-builder.config.cjs",
@@ -88,26 +88,6 @@ if CFG["email_support"]:
 s.remplacer(f"{APP}/features/auth/InstanceBranding.ts",
             ("backdropUrl: isOfficial ? null : resolveUrl(branding.sign_in_backdrop_url)",
              "backdropUrl: resolveUrl(branding.sign_in_backdrop_url)"))
-
-# Bouton « Changer d'instance » visible sous le formulaire de connexion (application Windows uniquement).
-s.remplacer(f"{APP}/features/auth/flow/AuthLoginLayout.tsx",
-            ("import {\n\tCOULDN_T_VERIFY_WITH_PASSKEY_DESCRIPTOR,",
-             "import {Button, ButtonVariant} from '@app/features/ui/button/Button';\n"
-             "import {\n\tCHANGE_INSTANCE_DESCRIPTOR,\n\tCOULDN_T_VERIFY_WITH_PASSKEY_DESCRIPTOR,"),
-            ("\t\t\t\t{renderAuthLoginStep()}\n", """\t\t\t\t{renderAuthLoginStep()}
-\t\t\t\t{shouldShowInstanceSelector &&
-\t\t\t\t\t(authLoginStep === AuthLoginStep.METHOD || authLoginStep === AuthLoginStep.CREDENTIALS) &&
-\t\t\t\t\treloginAccount == null &&
-\t\t\t\t\tclientPermission == null &&
-\t\t\t\t\t!otherDeviceOpen &&
-\t\t\t\t\t!otherWaysOpen && (
-\t\t\t\t\t\t<div style={{display: 'flex', justifyContent: 'center', marginTop: '1rem'}}>
-\t\t\t\t\t\t\t<Button type="button" variant={ButtonVariant.SECONDARY} onClick={handleChangeInstance}>
-\t\t\t\t\t\t\t\t{i18n._(CHANGE_INSTANCE_DESCRIPTOR)}
-\t\t\t\t\t\t\t</Button>
-\t\t\t\t\t\t</div>
-\t\t\t\t\t)}
-"""))
 
 for f in (f"{PC}/src/main/MainI18n.ts",):
     s.ecrire(f, re.sub(r"(?<=: )(['\"]).*?\1(?=,?$)", lambda m: renommer(m.group(0)), s.lire(f), flags=re.M))

@@ -1,0 +1,207 @@
+diff --git a/fluxer_app/src/features/auth/flow/AuthLoginLayout.tsx b/fluxer_app/src/features/auth/flow/AuthLoginLayout.tsx
+index c71de95..dc0a005 100644
+--- a/fluxer_app/src/features/auth/flow/AuthLoginLayout.tsx
++++ b/fluxer_app/src/features/auth/flow/AuthLoginLayout.tsx
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+ 
++import {authInstanceHost} from '@app/features/auth/flow/AuthInstanceHost';
++import {QuietButton} from '@app/features/auth/flow/QuietButton';
+ import {Routes} from '@app/app/Routes';
+ import {AppErrorBoundary} from '@app/features/app/components/AppErrorBoundary';
+ import {
+@@ -97,6 +99,7 @@ import {logoutStoredAccountFromSwitcher} from '@app/features/auth/utils/AccountS
+ import {shouldOfferOldAppSignIn} from '@app/features/auth/utils/OldAppSignIn';
+ import {describePasskeyPromptEnded} from '@app/features/auth/utils/PasskeyErrorMessages';
+ import {
++	CHANGE_INSTANCE_DESCRIPTOR,
+ 	COULDN_T_VERIFY_WITH_PASSKEY_DESCRIPTOR,
+ 	CREATE_ACCOUNT_DESCRIPTOR,
+ 	SIGN_IN_DESCRIPTOR,
+@@ -995,8 +998,28 @@ export const AuthLoginLayout = observer(function AuthLoginLayout({
+ 						link: registerLink,
+ 					},
+ 				];
++	const instanceAction =
++		shouldShowInstanceSelector &&
++		location.pathname === Routes.LOGIN &&
++		!desktopHandoff && !relogin && reloginAccount === null &&
++		inviteCode === null && identity === null && resolvedAuthRuntimeSnapshot !== null ? (
++			<div className={authStepStyles.blavoroInstance} data-flx="auth.flow.blavoro.instance">
++				<bdi data-flx="auth.flow.blavoro.host">{authInstanceHost(resolvedAuthRuntimeSnapshot).host}</bdi>
++				<QuietButton
++					disabled={passkeyControlsDisabled || isStartingSso}
++					onClick={() => {
++						setOtherWaysOpen(false);
++						handleChangeInstance();
++					}}
++					data-flx="auth.flow.blavoro.change-instance"
++				>
++					{i18n._(CHANGE_INSTANCE_DESCRIPTOR)}
++				</QuietButton>
++			</div>
++		) : null;
+ 	const renderIdentifierFirstStep = (): ReactNode => (
+ 		<AuthIdentifierFirstStep
++			instanceAction={instanceAction}
+ 			runtimeSnapshot={requireAuthInstanceSnapshot(resolvedAuthRuntimeSnapshot)}
+ 			title={formTitle}
+ 			showTitle={showTitle}
+@@ -1042,6 +1065,7 @@ export const AuthLoginLayout = observer(function AuthLoginLayout({
+ 					);
+ 		return (
+ 			<AuthLoginCredentialStepPanel
++				instanceAction={instanceAction}
+ 				identity={identity}
+ 				showTitle={showTitle}
+ 				title={resolveAuthStepTitle(formTitle, i18n._(SIGN_IN_DESCRIPTOR))}
+@@ -1164,6 +1188,7 @@ export const AuthLoginLayout = observer(function AuthLoginLayout({
+ 			if (otherWaysOpen) {
+ 				return (
+ 					<AuthIdentifierOtherWaysStep
++						instanceAction={instanceAction}
+ 						options={classicOptions}
+ 						onBack={() => setOtherWaysOpen(false)}
+ 						data-flx="auth.flow.auth-login-layout.other-ways"
+diff --git a/fluxer_app/src/features/auth/flow/AuthStep.module.css b/fluxer_app/src/features/auth/flow/AuthStep.module.css
+index 53c973c..003e008 100644
+--- a/fluxer_app/src/features/auth/flow/AuthStep.module.css
++++ b/fluxer_app/src/features/auth/flow/AuthStep.module.css
+@@ -1410,3 +1410,20 @@ a.textButton:is(:hover, :focus-visible) {
+ .columnHead > .note {
+ 	margin-block-start: -0.5rem;
+ }
++
++.blavoroInstance {
++	display: flex;
++	flex-direction: column;
++	align-items: center;
++	gap: 0.25rem;
++	color: var(--text-secondary);
++	font-size: 0.875rem;
++	text-align: center;
++	overflow-wrap: anywhere;
++}
++
++.blavoroInstance .textButton {
++	min-block-size: 2.25rem;
++	border: 1px solid currentColor;
++	font-size: 0.875rem;
++}
+diff --git a/fluxer_app/src/features/auth/flow/auth_login_core/AuthLoginCredentialStepPanel.tsx b/fluxer_app/src/features/auth/flow/auth_login_core/AuthLoginCredentialStepPanel.tsx
+index 7e2ffbd..fa69f4b 100644
+--- a/fluxer_app/src/features/auth/flow/auth_login_core/AuthLoginCredentialStepPanel.tsx
++++ b/fluxer_app/src/features/auth/flow/auth_login_core/AuthLoginCredentialStepPanel.tsx
+@@ -50,6 +50,7 @@ export interface AuthFormControllerLike {
+ 
+ interface AuthLoginCredentialStepPanelProps {
+ 	readonly disableSubmit?: boolean;
++	readonly instanceAction?: ReactNode;
+ 	readonly identity: AuthStepIdentity | null;
+ 	readonly fieldErrors: ReadonlyMap<string, string> | null;
+ 	readonly forgotPasswordLink?: ReactNode;
+@@ -67,6 +68,7 @@ interface AuthLoginCredentialStepPanelProps {
+ 
+ export function AuthLoginCredentialStepPanel({
+ 	disableSubmit,
++	instanceAction,
+ 	identity,
+ 	fieldErrors,
+ 	forgotPasswordLink,
+@@ -142,7 +144,7 @@ export function AuthLoginCredentialStepPanel({
+ 						)
+ 					: identity.meta
+ 			}
+-			aside={identity?.aside}
++			aside={identity?.aside ?? instanceAction}
+ 			foot={hasForgotLink ? otherWays : null}
+ 			single={identity === null}
+ 			data-flx="auth.flow.auth-login-core.auth-login-credential-step-panel"
+diff --git a/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierEmailStep.tsx b/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierEmailStep.tsx
+index 818d949..b495a05 100644
+--- a/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierEmailStep.tsx
++++ b/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierEmailStep.tsx
+@@ -31,7 +31,7 @@ const NOTICE_DETAILS_DESCRIPTOR = msg({
+ 	comment: 'Link at the end of a notice from the server admin on the sign-in screen. Opens the page the admin added.',
+ });
+ 
+-interface AuthIdentifierEmailStepProps extends Pick<AuthIdentifierFirstStepProps, 'showTitle' | 'identity' | 'notice'> {
++interface AuthIdentifierEmailStepProps extends Pick<AuthIdentifierFirstStepProps, 'showTitle' | 'identity' | 'notice' | 'instanceAction'> {
+ 	readonly title: ReactNode;
+ 	readonly subtitle: ReactNode;
+ 	readonly email: string;
+@@ -51,6 +51,7 @@ interface AuthIdentifierEmailStepProps extends Pick<AuthIdentifierFirstStepProps
+ 
+ export function AuthIdentifierEmailStep({
+ 	showTitle,
++	instanceAction,
+ 	identity,
+ 	notice,
+ 	title,
+@@ -138,7 +139,7 @@ export function AuthIdentifierEmailStep({
+ 					</p>
+ 				)
+ 			}
+-			aside={identity?.aside}
++			aside={identity?.aside ?? (submitting ? null : instanceAction)}
+ 			direction={direction}
+ 			data-flx="auth.flow.identifier-first.email-step"
+ 		>
+diff --git a/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierFirstStep.tsx b/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierFirstStep.tsx
+index 98a7bb7..ec7193d 100644
+--- a/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierFirstStep.tsx
++++ b/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierFirstStep.tsx
+@@ -175,6 +175,7 @@ export interface AuthIdentifierFirstStepProps {
+ 	readonly runtimeSnapshot: RuntimeConfigSnapshot;
+ 	readonly title: ReactNode | null;
+ 	readonly showTitle: boolean;
++	readonly instanceAction?: ReactNode;
+ 	readonly identity: AuthStepIdentity | null;
+ 	readonly notice: string | null;
+ 	readonly initialEmail: string | null;
+@@ -190,6 +191,7 @@ export function AuthIdentifierFirstStep({
+ 	runtimeSnapshot,
+ 	title,
+ 	showTitle,
++	instanceAction,
+ 	identity,
+ 	notice,
+ 	initialEmail,
+@@ -532,6 +534,7 @@ export function AuthIdentifierFirstStep({
+ 	if (step.kind === 'other_ways') {
+ 		return (
+ 			<AuthIdentifierOtherWaysStep
++				instanceAction={instanceAction}
+ 				options={otherWays}
+ 				onBack={backToEmail}
+ 				data-flx="auth.flow.identifier-first.other-ways-step-component"
+@@ -750,6 +753,7 @@ export function AuthIdentifierFirstStep({
+ 
+ 	return (
+ 		<AuthIdentifierEmailStep
++			instanceAction={instanceAction}
+ 			showTitle={showTitle}
+ 			identity={identity}
+ 			title={title ?? i18n._(SIGN_IN_TITLE_DESCRIPTOR)}
+diff --git a/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierOtherWaysStep.tsx b/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierOtherWaysStep.tsx
+index aa14d6b..b9670ca 100644
+--- a/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierOtherWaysStep.tsx
++++ b/fluxer_app/src/features/auth/flow/identifier_first/AuthIdentifierOtherWaysStep.tsx
+@@ -27,14 +27,16 @@ export interface AuthSignInOption {
+ }
+ 
+ interface AuthIdentifierOtherWaysStepProps {
++	readonly instanceAction?: ReactNode;
+ 	readonly options: ReadonlyArray<AuthSignInOption>;
+ 	readonly onBack: () => void;
+ }
+ 
+-export function AuthIdentifierOtherWaysStep({options, onBack}: AuthIdentifierOtherWaysStepProps) {
++export function AuthIdentifierOtherWaysStep({options, onBack, instanceAction}: AuthIdentifierOtherWaysStepProps) {
+ 	const {i18n} = useLingui();
+ 	return (
+ 		<AuthStep
++			aside={instanceAction}
+ 			title={i18n._(CHOOSE_HOW_TO_SIGN_IN_DESCRIPTOR)}
+ 			subtitle={i18n._(CHOOSE_HOW_TO_SIGN_IN_HINT_DESCRIPTOR)}
+ 			focusHeading
