@@ -206,6 +206,14 @@ jobs:
           $setup = @(Get-ChildItem dist-electron/installateur -Filter "*Setup.exe")
           if ($setup.Count -ne 1) { throw "Installateur introuvable" }
           Copy-Item $setup[0].FullName "$env:GITHUB_WORKSPACE\sortie\Blavoro-Windows-Setup.exe"
+          $feed = Get-Item "dist-electron/installateur/releases.win.json" -ErrorAction Stop
+          $manifest = Get-Content -Raw $feed.FullName | ConvertFrom-Json
+          $full = @($manifest.Assets | Where-Object { $_.Type -eq 'Full' -and $_.Version -eq $env:BUILD_VERSION })
+          if ($full.Count -ne 1 -or $full[0].PackageId -ne "$($env:ID_WINDOWS)_desktop") { throw "Paquet Windows absent ou incompatible" }
+          if ($full[0].FileName -notmatch '^blavoro_desktop-[a-zA-Z0-9._-]+-full\.nupkg$') { throw "Nom de paquet inattendu" }
+          $pkg = Get-Item -LiteralPath (Join-Path $feed.DirectoryName $full[0].FileName) -ErrorAction Stop
+          if ($pkg.Length -ne $full[0].Size -or (Get-FileHash $pkg.FullName -Algorithm SHA256).Hash -ne $full[0].SHA256) { throw "Paquet Windows corrompu" }
+          Copy-Item -LiteralPath $feed.FullName,$pkg.FullName -Destination "$env:GITHUB_WORKSPACE\sortie"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: appli-windows
@@ -235,7 +243,7 @@ jobs:
       - run: |
           printf '%s\n' "**Blavoro-Windows-Setup.exe** : l'installateur pour Windows 64 bits." "" \
             "Application basée sur Fluxer, sous licence AGPL-3.0. Projet indépendant, ni édité ni approuvé par Fluxer Platform AB. Le code source de cette version est dans blavoro-source-windows.tar.gz." > notes.md
-          gh release create "windows-$VERSION" Blavoro-Windows-Setup.exe blavoro-source-windows.tar.gz \
+          gh release create "windows-$VERSION" Blavoro-Windows-Setup.exe releases.win.json *-full.nupkg blavoro-source-windows.tar.gz \
             --target "$GITHUB_SHA" --title "$NOM pour Windows $VERSION" --notes-file notes.md --latest
 
   android:

@@ -56,10 +56,17 @@ index ea46222..7ad5f5c 100644
  					</>
  				)}
 diff --git a/fluxer_desktop/src/main/IpcHandlers.ts b/fluxer_desktop/src/main/IpcHandlers.ts
-index 07f8102..3c68699 100644
+index 07f8102..ec3a66d 100644
 --- a/fluxer_desktop/src/main/IpcHandlers.ts
 +++ b/fluxer_desktop/src/main/IpcHandlers.ts
-@@ -262,7 +262,65 @@ export function applyUnreadBadge(badge: number): void {
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: AGPL-3.0-or-later
+ 
++import {createRequire as blavoroRequire} from 'node:module';
+ import {APP_PROTOCOL, DESKTOP_APP_ORIGIN, DESKTOP_PREBOOT_THEME_CHANNEL} from '@electron/common/Constants';
+ import {
+ 	type DesktopTroubleshootingSettings,
+@@ -262,7 +263,94 @@ export function applyUnreadBadge(badge: number): void {
  	setDesktopTrayUnreadBadge(badge);
  }
  
@@ -87,7 +94,7 @@ index 07f8102..3c68699 100644
 +			tag_name: string;
 +			draft: boolean;
 +			prerelease: boolean;
-+			assets: Array<{name: string; state: string; size: number}>;
++			assets: Array<{name: string; state: string; size: number; digest?: string}>;
 +		};
 +		const match = /^windows-(\d{4}\.\d{3,4}\.\d{1,6})$/.exec(release.tag_name);
 +		if (!match?.[1] || release.draft || release.prerelease ||
@@ -99,18 +106,47 @@ index 07f8102..3c68699 100644
 +			await dialog.showMessageBox({title, type: 'info', message: 'BLAVORO est à jour.', detail: 'Version installée · ' + current});
 +			return;
 +		}
++		const {UpdateManager} = blavoroRequire(import.meta.url)('velopack') as typeof import('velopack');
++		const manager = new UpdateManager(
++			`https://github.com/${blavoroRepository}/releases/download/windows-${latest}/`,
++			{AllowVersionDowngrade: false, MaximumDeltasBeforeFallback: -1, ExplicitChannel: 'win'},
++		);
++		if (manager.isPortable() || manager.getCurrentVersion() !== current || manager.getAppId() !== 'blavoro_desktop') {
++			throw new Error('Installation Velopack non reconnue');
++		}
++		const update = await manager.checkForUpdatesAsync();
++		if (!update || update.IsDowngrade || update.DeltasToTarget?.length) throw new Error('Version incompatible');
++		const target = update.TargetFullRelease;
++		const asset = release.assets.find(item => item.name === target.FileName && item.state === 'uploaded');
++		if (target.PackageId !== manager.getAppId() || target.Version !== latest || target.Type !== 'Full' ||
++			!/^blavoro_desktop-[a-zA-Z0-9._-]+-full\.nupkg$/i.test(target.FileName) ||
++			!asset || asset.size !== target.Size || asset.size <= 0 ||
++			!/^[a-f0-9]{64}$/i.test(target.SHA256) ||
++			asset.digest?.toLowerCase() !== 'sha256:' + target.SHA256.toLowerCase()) {
++			throw new Error('Paquet ou empreinte SHA-256 incompatible');
++		}
 +		const result = await dialog.showMessageBox({
 +			title, type: 'info', message: 'Une mise à jour est disponible',
-+			detail: `Version installée · ${current}\nNouvelle version · ${latest}\n\nTéléchargez l’installateur depuis GitHub (ViceLeak/blavoro), puis quittez BLAVORO et lancez le fichier téléchargé.`,
-+			buttons: ['Télécharger', 'Plus tard'], defaultId: 0, cancelId: 1,
++			detail: `BLAVORO ${current} → ${latest} (${Math.ceil(asset.size / 1048576)} Mo)\n\nUne fois le téléchargement terminé, BLAVORO quittera puis redémarrera automatiquement. Les appels en cours seront interrompus.`,
++			buttons: ['Mettre à jour et redémarrer', 'Plus tard'], defaultId: 0, cancelId: 1,
 +		});
-+		if (result.response === 0) {
-+			await shell.openExternal(`https://github.com/${blavoroRepository}/releases/download/windows-${latest}/${blavoroInstaller}`);
++		if (result.response !== 0) return;
++		const win = getMainWindow();
++		try {
++			win?.setProgressBar(0);
++			await manager.downloadUpdateAsync(update, (percent) => {
++				if (win && !win.isDestroyed()) win.setProgressBar(Math.max(0, Math.min(1, percent / 100)));
++			});
++		} finally {
++			if (win && !win.isDestroyed()) win.setProgressBar(-1);
 +		}
-+	} catch {
++		manager.waitExitThenApplyUpdate(update, true, true);
++		app.quit();
++	} catch (error) {
++		log.error('[BLAVORO] Échec de la mise à jour', error);
 +		await dialog.showMessageBox({
-+			title, type: 'warning', message: 'Impossible de vérifier ou de télécharger la mise à jour.',
-+			detail: 'Version installée · ' + current + '\nVérifiez votre connexion ou réessayez plus tard. Aucune modification effectuée.',
++			title, type: 'warning', message: 'Impossible de préparer la mise à jour.',
++			detail: 'Version installée · ' + current + '\nVérifiez votre connexion, l’espace disponible et la publication GitHub. Réessayez plus tard.',
 +		});
 +	}
 +}
