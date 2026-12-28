@@ -55,7 +55,12 @@ s.remplacer(f"{PC}/src/common/DesktopIdentity.ts",
 s.remplacer(f"{PC}/src/common/UserDataPath.ts", ("stable: 'fluxer'", f"stable: '{WIN}'"))
 s.remplacer(f"{PC}/scripts/release-check.mjs",
             ("stable: 'fluxer'", f"stable: '{WIN}-distro'"),
-            ("/^fluxer/iu", f"/^{NOM}/iu"))
+            ("/^fluxer/iu", f"/^{NOM}/iu"),
+            # Sans mises à jour (FLUXER_OFFLINE), l'appli n'écrit jamais « Serving the renderer » dans son journal.
+            # L'essai se fie alors à la version chargée par la fenêtre et à celle qu'elle annonce.
+            ("served: served == null ? null :",
+             "served: served == null ? reportedVersion == null ? null : "
+             "{source: 'bundled', version: reportedVersion, bundled: 'none'} :"))
 s.remplacer(f"{PC}/src/main/FluxerAudioIdentity.ts",
             ("FALLBACK_PRODUCT_NAMES = ['Fluxer',", f"FALLBACK_PRODUCT_NAMES = ['{NOM}', 'Fluxer',"))
 s.remplacer(f"{PC}/electron-builder.config.cjs",
