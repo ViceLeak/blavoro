@@ -18,6 +18,29 @@ for nom_patch in ("changer-instance.patch", "mise-a-jour.patch"):
     subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=s.d, input=patch, check=True)
     s.modifies.update(re.findall(r"^\+\+\+ b/(.+)$", patch.decode(), flags=re.M))
 
+import os
+# Le numéro public reste distinct de la version technique de Velopack.
+public = os.environ.get("BLAVORO_PUBLIC_VERSION", "1.0.0")
+if not re.fullmatch(r"1\.0\.[0-9]+", public):
+    raise SystemExit("Version publique BLAVORO invalide")
+s.remplacer(f"{APP}/features/app/components/layout/NativeTitlebar.tsx",
+    ("{platform === 'windows' && <BlavoroUpdateButton />}",
+     """{platform === 'windows' && (
+							<span data-flx="app.native-titlebar.blavoro-version"
+								style={{fontSize: '12px', fontWeight: 600, marginInline: '8px', whiteSpace: 'nowrap', flexShrink: 0}}>
+								v""" + public + """
+							</span>
+						)}
+						{platform === 'windows' && <BlavoroUpdateButton />}"""))
+s.remplacer(f"{PC}/src/main/IpcHandlers.ts",
+    ("const blavoroRepository =", f"const blavoroPublicVersion = '{public}';\nconst blavoroRepository ="),
+    ("tag_name: string;", "tag_name: string;\n\t\t\tname?: string;"),
+    ("const latest = match[1];", r"""const latest = match[1];
+		const nextLabel = / pour Windows v(1\.0\.[0-9]+)$/.exec(release.name ?? '')?.[1] ?? 'mise à jour';"""),
+    ("'Version installée · ' + current", "'Version installée · ' + blavoroPublicVersion"),
+    ("`BLAVORO ${current} → ${latest}", "`BLAVORO ${blavoroPublicVersion} → ${nextLabel}"))
+
+
 # En mode hors ligne, le gestionnaire de modules ne journalise pas la version servie.
 # Publier la version lue dans renderer/version.json pour le test de démarrage.
 ancre = "\tlet launchBlocked = false;"

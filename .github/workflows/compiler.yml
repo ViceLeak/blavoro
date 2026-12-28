@@ -12,11 +12,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: blavoro-publication-${{ inputs.applis == 'Android' && 'android' || 'windows' }}
+  cancel-in-progress: false
+
 jobs:
   version:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}
+      public_version: ${{ steps.v.outputs.public_version }}
       fluxer_pc: ${{ steps.v.outputs.fluxer_pc }}
       fluxer_mobile: ${{ steps.v.outputs.fluxer_mobile }}
       nom: ${{ steps.v.outputs.nom }}
@@ -25,9 +30,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLIS: ${{ inputs.applis }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import json, re
+          import json, re, os, subprocess
+          if os.environ["APPLIS"] != "Android":
+              repo = os.environ["GITHUB_REPOSITORY"]
+              pages = json.loads(subprocess.check_output([
+                  "gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"
+              ]))
+              last = -1
+              for page in pages:
+                  for item in page:
+                      if item["draft"] or item["prerelease"] or not item["tag_name"].startswith("windows-"):
+                          continue
+                      if "<!-- blavoro-public-v1 -->" not in (item.get("body") or ""):
+                          continue
+                      m = re.search(r" pour Windows v1\.0\.([0-9]+)$", item.get("name") or "")
+                      if not m:
+                          raise SystemExit("Titre de publication Blavoro invalide")
+                      if m:
+                          last = max(last, int(m[1]))
+              print(f"public_version=1.0.{last + 1}")
           from datetime import datetime, timezone
           c = json.load(open("blavoro.config.json", encoding="utf-8"))
           n = datetime.now(timezone.utc)
@@ -47,6 +73,7 @@ jobs:
     timeout-minutes: 60
     env:
       BUILD_CHANNEL: stable
+      BLAVORO_PUBLIC_VERSION: ${{ needs.version.outputs.public_version }}
       BUILD_VERSION: ${{ needs.version.outputs.version }}
       FLUXER_OFFLINE: "1"
       CI_FLUXER: cargo run --locked --quiet --manifest-path ${{ github.workspace }}/_ci/tools/ci/Cargo.toml -- build-desktop --step
@@ -230,6 +257,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
+      PUBLIC_VERSION: ${{ needs.version.outputs.public_version }}
       NOM: ${{ needs.version.outputs.nom }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -243,8 +271,9 @@ jobs:
       - run: |
           printf '%s\n' "**Blavoro-Windows-Setup.exe** : l'installateur pour Windows 64 bits." "" \
             "Application basée sur Fluxer, sous licence AGPL-3.0. Projet indépendant, ni édité ni approuvé par Fluxer Platform AB. Le code source de cette version est dans blavoro-source-windows.tar.gz." > notes.md
+          echo '<!-- blavoro-public-v1 -->' >> notes.md
           gh release create "windows-$VERSION" Blavoro-Windows-Setup.exe releases.win.json *-full.nupkg blavoro-source-windows.tar.gz \
-            --target "$GITHUB_SHA" --title "$NOM pour Windows $VERSION" --notes-file notes.md --latest
+            --target "$GITHUB_SHA" --title "$NOM pour Windows v$PUBLIC_VERSION" --notes-file notes.md --latest
 
   android:
     if: inputs.applis != 'Windows'
