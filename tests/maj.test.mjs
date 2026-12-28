@@ -3,6 +3,7 @@ Object.defineProperty(process,'platform',{value:'win32'});
 const src=fs.readFileSync(process.env.SRC+'/fluxer_desktop/src/main/BlavoroUpdate.ts','utf8');
 const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');const autre=crypto.generateKeyPairSync('ed25519').privateKey;
 const h=b=>crypto.createHash('sha256').update(b).digest('hex');
+const V=/VERSION_PUBLIQUE = '([\d.]+)'/.exec(src)[1];const I=`Alpha ${V}`;
 let n=0;
 async function cas({version='2026.1228.100000',latest='2026.1229.90000',rep=[],portable=false,signe=false,cleSig=privateKey,sansSig=false,corrompu=false,reglages,panne=false}={}){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'t-'));
@@ -24,15 +25,15 @@ async function cas({version='2026.1228.100000',latest='2026.1229.90000',rep=[],p
  try{T.reg=JSON.parse(fs.readFileSync(dir+'/blavoro-mises-a-jour.json'))}catch{}
  T.restes=fs.readdirSync(dir).filter(x=>x.startsWith('blavoro-maj-'));return T}
 const M=T=>T.dialogs.map(d=>d.message);
-test('déjà à jour',async()=>{const T=await cas({latest:'2026.1228.100000'});assert.deepEqual(M(T),['BLAVORO est à jour.']);assert.match(T.dialogs[0].detail,/Alpha 1\.0\.2/)});
+test('déjà à jour',async()=>{const T=await cas({latest:'2026.1228.100000'});assert.deepEqual(M(T),['BLAVORO est à jour.']);assert.ok(T.dialogs[0].detail.includes(I))});
 test('jamais de retour en arrière',async()=>{const T=await cas({latest:'2026.1227.235959'});assert.deepEqual(M(T),['BLAVORO est à jour.'])});
 test('les deux versions, nouveautés, téléchargement, redémarrage',async()=>{const T=await cas({rep:[1,0,0,0]});
- assert.match(T.dialogs[0].detail,/installée : Alpha 1\.0\.2\nVersion disponible : Alpha 1\.0\.3/);assert.deepEqual(T.dialogs[0].buttons,['Télécharger la mise à jour','Voir les nouveautés','Plus tard']);
+ assert.ok(T.dialogs[0].detail.includes(`installée : ${I}\nVersion disponible : Alpha 1.0.3`));assert.deepEqual(T.dialogs[0].buttons,['Télécharger la mise à jour','Voir les nouveautés','Plus tard']);
  assert.equal(T.dialogs[1].detail,'- Correctif X');assert.deepEqual(T.log,['apply 2026.1229.90000 redemarrer=true','quit']);assert.equal(T.barre.at(-1),-1);assert.ok(T.barre.some(v=>v>0.3&&v<=0.9));assert.equal(T.reg.essais,1);assert.deepEqual(T.restes,[]);assert.ok(T.garde>=2)});
 test('installer à la fermeture',async()=>{const T=await cas({rep:[0,1]});assert.deepEqual(T.log,[]);assert.equal(T.etat.phase,'prete');T.app.emit('will-quit');assert.deepEqual(T.log,['apply 2026.1229.90000 redemarrer=false'])});
 test('plus tard',async()=>{const T=await cas({rep:[2]});assert.deepEqual(T.log,[]);assert.equal(T.etat.disponible,'Alpha 1.0.3');assert.equal(T.etat.phase,'repos')});
 test('paquet corrompu refusé',async()=>{const T=await cas({rep:[0],corrompu:true});assert.match(M(T).at(-1),/échoué : téléchargement/);assert.match(T.dialogs.at(-1).detail,/Intégrité incorrecte/);assert.deepEqual(T.log,[]);assert.deepEqual(T.restes,[])});
-test('réseau coupé : message clair, version gardée',async()=>{const T=await cas({panne:true});assert.match(T.dialogs[0].detail,/réseau coupé[\s\S]*Alpha 1\.0\.2 reste installée/)});
+test('réseau coupé : message clair, version gardée',async()=>{const T=await cas({panne:true});assert.ok(T.dialogs[0].detail.includes('réseau coupé')&&T.dialogs[0].detail.includes(`${I} reste installée`))});
 test('signature valide acceptée',async()=>{const T=await cas({signe:true,rep:[0,0]});assert.equal(T.log[0],'apply 2026.1229.90000 redemarrer=true')});
 test('signature d’une autre clé refusée',async()=>{const T=await cas({signe:true,cleSig:autre,rep:[0,0]});assert.match(T.dialogs[0].detail,/Signature refusée/);assert.deepEqual(T.log,[])});
 test('signature absente refusée',async()=>{const T=await cas({signe:true,sansSig:true});assert.match(T.dialogs[0].detail,/Signature absente/)});

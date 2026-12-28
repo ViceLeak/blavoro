@@ -57,12 +57,12 @@ jobs:
           npm install --global "$(node -p 'require("./source/package.json").packageManager')"
       - name: Installer les dépendances
         working-directory: source
-        run: tools/ci/run.sh ci --step install_dependencies
+        run: GITHUB_WORKSPACE="$PWD" tools/ci/run.sh ci --step install_dependencies
       - name: Vérifier les types
         if: ${{ !cancelled() }}
         working-directory: source
-        run: tools/ci/run.sh ci --step typecheck
+        run: GITHUB_WORKSPACE="$PWD" tools/ci/run.sh ci --step typecheck
       - name: Lancer les tests de Fluxer
         if: ${{ !cancelled() }}
         working-directory: source
-        run: tools/ci/run.sh ci --step test
+        run: GITHUB_WORKSPACE="$PWD" tools/ci/run.sh ci --step test
