@@ -13,9 +13,10 @@ PC = "fluxer_desktop"
 APP = "fluxer_app/src"
 
 # Utiliser le sélecteur natif uniquement sur l'écran de connexion Windows.
-patch = (RACINE / "outils/changer-instance.patch").read_bytes().replace(b"\r\n", b"\n")
-subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=s.d, input=patch, check=True)
-s.modifies.update(re.findall(r"^\+\+\+ b/(.+)$", patch.decode(), flags=re.M))
+for nom_patch in ("changer-instance.patch", "mise-a-jour.patch"):
+    patch = (RACINE / "outils" / nom_patch).read_bytes().replace(b"\r\n", b"\n")
+    subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=s.d, input=patch, check=True)
+    s.modifies.update(re.findall(r"^\+\+\+ b/(.+)$", patch.decode(), flags=re.M))
 
 # 1. Le serveur « officiel » de l'appli devient celui de BLAVORO.
 f = "fluxer_common/js/fluxer-instance-bootstrap/src/OfficialInstance.ts"

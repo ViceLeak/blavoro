@@ -1,0 +1,141 @@
+diff --git a/fluxer_app/src/features/app/components/layout/NativeTitlebar.tsx b/fluxer_app/src/features/app/components/layout/NativeTitlebar.tsx
+index ea46222..7ad5f5c 100644
+--- a/fluxer_app/src/features/app/components/layout/NativeTitlebar.tsx
++++ b/fluxer_app/src/features/app/components/layout/NativeTitlebar.tsx
+@@ -16,9 +16,43 @@ import FocusRingScope from '@app/features/ui/focus_ring/FocusRingScope';
+ import {getElectronAPI, type NativePlatform} from '@app/features/ui/utils/NativeUtils';
+ import {isSystemTitleBarActive} from '@app/features/window/hooks/useNativeTitleBar';
+ import {NATIVE_TITLEBAR_CLASS} from '@fluxer/desktop_ipc/src/NativeTitlebarShell';
++import {ArrowsClockwiseIcon} from '@phosphor-icons/react';
+ import {observer} from 'mobx-react-lite';
+ import type React from 'react';
+-import {useEffect, useLayoutEffect, useRef} from 'react';
++import {useEffect, useLayoutEffect, useRef, useState} from 'react';
++
++function BlavoroUpdateButton() {
++	const api = getElectronAPI() as (ReturnType<typeof getElectronAPI> & {blavoroCheckUpdate?: () => Promise<void>}) | null;
++	const [busy, setBusy] = useState(false);
++	const [failed, setFailed] = useState(false);
++	const check = api?.blavoroCheckUpdate;
++	if (!check) return null;
++	const label = failed ? 'Vérification impossible. Réessayer' : busy ? 'Vérification en cours…' : 'Rechercher une mise à jour de BLAVORO';
++	return (
++		<button
++			type="button"
++			className={NATIVE_TITLEBAR_CLASS.action}
++			title={label}
++			aria-label={label}
++			aria-busy={busy}
++			disabled={busy}
++			data-flx="app.native-titlebar.blavoro-update"
++			onClick={async () => {
++				setBusy(true);
++				setFailed(false);
++				try {
++					await check();
++				} catch {
++					setFailed(true);
++				} finally {
++					setBusy(false);
++				}
++			}}
++		>
++			<ArrowsClockwiseIcon size={18} weight="bold" aria-hidden="true" data-flx="app.native-titlebar.blavoro-update.icon" />
++		</button>
++	);
++}
+ 
+ const STARTUP_NATIVE_TITLEBAR_ID = 'fluxer-startup-native-titlebar';
+ 
+@@ -80,6 +114,7 @@ export const NativeTitlebar: React.FC<NativeTitlebarProps> = observer(({platform
+ 						{!showTabs && <div className={NATIVE_TITLEBAR_CLASS.spacer} data-flx="app.native-titlebar.spacer" />}
+ 						<PendingSignInCancel data-flx="app.native-titlebar.pending-sign-in-cancel" />
+ 						<NativeDownloads data-flx="app.native-titlebar.native-downloads" />
++						{platform === 'windows' && <BlavoroUpdateButton />}
+ 						{!isSystemTitleBarActive() && <NativeWindowControls data-flx="app.native-titlebar.controls" />}
+ 					</>
+ 				)}
+diff --git a/fluxer_desktop/src/main/IpcHandlers.ts b/fluxer_desktop/src/main/IpcHandlers.ts
+index 07f8102..3c68699 100644
+--- a/fluxer_desktop/src/main/IpcHandlers.ts
++++ b/fluxer_desktop/src/main/IpcHandlers.ts
+@@ -262,7 +262,65 @@ export function applyUnreadBadge(badge: number): void {
+ 	setDesktopTrayUnreadBadge(badge);
+ }
+ 
++const blavoroRepository = 'ViceLeak/blavoro';
++const blavoroInstaller = 'Blavoro-Windows-Setup.exe';
++let blavoroPending: Promise<void> | null = null;
++
++function blavoroVersionNumber(version: string): number {
++	if (!/^\d{4}\.\d{3,4}\.\d{1,6}$/.test(version)) throw new Error('Version BLAVORO invalide');
++	const parts = version.split('.');
++	return Number(parts[0]) * 10000000000 + Number(parts[1]) * 1000000 + Number(parts[2]);
++}
++
++async function blavoroCheckRelease(): Promise<void> {
++	const title = 'Mises à jour de BLAVORO';
++	const current = app.getVersion();
++	try {
++		const response = await fetch(`https://api.github.com/repos/${blavoroRepository}/releases/latest`, {
++			headers: {Accept: 'application/vnd.github+json', 'User-Agent': 'Blavoro-Windows'},
++			signal: AbortSignal.timeout(15000),
++			redirect: 'error',
++		});
++		if (!response.ok) throw new Error('GitHub ' + response.status);
++		const release = (await response.json()) as {
++			tag_name: string;
++			draft: boolean;
++			prerelease: boolean;
++			assets: Array<{name: string; state: string; size: number}>;
++		};
++		const match = /^windows-(\d{4}\.\d{3,4}\.\d{1,6})$/.exec(release.tag_name);
++		if (!match?.[1] || release.draft || release.prerelease ||
++			!release.assets.some(item => item.name === blavoroInstaller && item.state === 'uploaded' && item.size > 0)) {
++			throw new Error('Publication Windows non reconnue');
++		}
++		const latest = match[1];
++		if (blavoroVersionNumber(latest) <= blavoroVersionNumber(current)) {
++			await dialog.showMessageBox({title, type: 'info', message: 'BLAVORO est à jour.', detail: 'Version installée · ' + current});
++			return;
++		}
++		const result = await dialog.showMessageBox({
++			title, type: 'info', message: 'Une mise à jour est disponible',
++			detail: `Version installée · ${current}\nNouvelle version · ${latest}\n\nTéléchargez l’installateur depuis GitHub (ViceLeak/blavoro), puis quittez BLAVORO et lancez le fichier téléchargé.`,
++			buttons: ['Télécharger', 'Plus tard'], defaultId: 0, cancelId: 1,
++		});
++		if (result.response === 0) {
++			await shell.openExternal(`https://github.com/${blavoroRepository}/releases/download/windows-${latest}/${blavoroInstaller}`);
++		}
++	} catch {
++		await dialog.showMessageBox({
++			title, type: 'warning', message: 'Impossible de vérifier ou de télécharger la mise à jour.',
++			detail: 'Version installée · ' + current + '\nVérifiez votre connexion ou réessayez plus tard. Aucune modification effectuée.',
++		});
++	}
++}
++
+ export function registerIpcHandlers(): void {
++	ipcMain.handle('blavoro-check-update', (event) => {
++		requirePrivilegedRendererDocumentSender(event, 'blavoro-check-update');
++		if (process.platform !== 'win32') return;
++		blavoroPending ??= blavoroCheckRelease().finally(() => { blavoroPending = null; });
++		return blavoroPending;
++	});
+ 	registerVoiceDebugEventSinkPopoutIpcHandlers();
+ 	registerVoiceBackgroundMediaCacheHandlers();
+ 	registerFavoritesCopiesHandlers();
+diff --git a/fluxer_desktop/src/preload/index.ts b/fluxer_desktop/src/preload/index.ts
+index e92c454..2142295 100644
+--- a/fluxer_desktop/src/preload/index.ts
++++ b/fluxer_desktop/src/preload/index.ts
+@@ -502,7 +502,8 @@ applyStartupAccessibilitySettings();
+ 
+ const desktopCapabilities = readDesktopCapabilityManifest();
+ 
+-const api: ElectronAPI = {
++const api: ElectronAPI & {blavoroCheckUpdate: () => Promise<void>} = {
++	blavoroCheckUpdate: () => ipcRenderer.invoke('blavoro-check-update'),
+ 	platform: process.platform,
+ 	buildChannel: BUILD_CHANNEL,
+ 	localDevelopmentInstanceUrl: LOCAL_DEVELOPMENT_INSTANCE_URL,
