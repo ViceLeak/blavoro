@@ -70,6 +70,7 @@ jobs:
           /usr/bin/python3 blavoro/outils/renommer_pc.py source
           git -C source diff --binary > blavoro.patch
           tar --exclude-vcs -czf blavoro-source-windows.tar.gz source
+          git -C source -c user.name=BLAVORO -c user.email=blavoro@users.noreply.github.com commit -qam BLAVORO
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.1"
@@ -140,7 +141,10 @@ jobs:
           name: modifications
           path: .
       - name: Appliquer BLAVORO
-        run: git -C source apply ../blavoro.patch
+        run: |
+          git -C source apply ../blavoro.patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C source -c user.name=BLAVORO -c user.email=blavoro@users.noreply.github.com commit -qam BLAVORO
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.1"
