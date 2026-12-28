@@ -53,7 +53,9 @@ s.remplacer(f"{PC}/src/common/DesktopIdentity.ts",
             ("WINDOWS_SHORTCUT_AUTHOR = 'Fluxer Platform AB'", f"WINDOWS_SHORTCUT_AUTHOR = '{CFG['editeur']}'"),
             ("WINDOWS_LEGACY_SQUIRREL_ID = 'fluxer_app'", f"WINDOWS_LEGACY_SQUIRREL_ID = '{WIN}_app'"))
 s.remplacer(f"{PC}/src/common/UserDataPath.ts", ("stable: 'fluxer'", f"stable: '{WIN}'"))
-s.remplacer(f"{PC}/scripts/release-check.mjs", ("stable: 'fluxer'", f"stable: '{WIN}-distro'"))
+s.remplacer(f"{PC}/scripts/release-check.mjs",
+            ("stable: 'fluxer'", f"stable: '{WIN}-distro'"),
+            ("/^fluxer/iu", f"/^{NOM}/iu"))
 s.remplacer(f"{PC}/src/main/FluxerAudioIdentity.ts",
             ("FALLBACK_PRODUCT_NAMES = ['Fluxer',", f"FALLBACK_PRODUCT_NAMES = ['{NOM}', 'Fluxer',"))
 s.remplacer(f"{PC}/electron-builder.config.cjs",

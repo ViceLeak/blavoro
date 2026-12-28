@@ -185,10 +185,13 @@ jobs:
           if (-not $exe) { throw "$env:NOM.exe est introuvable" }
           "DOSSIER_APPLI=$($exe.DirectoryName)" >> $env:GITHUB_ENV
       - name: Vérifier que l'application démarre
-        continue-on-error: true
         timeout-minutes: 10
         working-directory: W:\fluxer_desktop
-        run: node scripts/release-check.mjs --app "$env:DOSSIER_APPLI" --channel stable --expect-renderer "$env:BUILD_VERSION" --expect-source bundled --package-origin http://127.0.0.1:9 --app-arg=--disable-gpu --timeout-seconds 240
+        run: |
+          node scripts/release-check.mjs --app "$env:DOSSIER_APPLI" --channel stable --expect-renderer "$env:BUILD_VERSION" --expect-source bundled --package-origin http://127.0.0.1:9 --app-arg=--disable-gpu --timeout-seconds 240 --workdir C:\t\essai --keep
+          $resultat = $LASTEXITCODE
+          Get-ChildItem C:\t\essai -Recurse -Filter main.log | ForEach-Object { Get-Content $_.FullName -Tail 60 }
+          exit $resultat
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: "10.0.x"
@@ -208,6 +211,32 @@ jobs:
           name: appli-windows
           path: sortie/*
           if-no-files-found: error
+
+  # Publié seulement si l'application a démarré correctement pendant l'essai.
+  publier:
+    needs: [version, interface, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      NOM: ${{ needs.version.outputs.nom }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: appli-windows
+          path: .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: source-windows
+          path: .
+      - run: |
+          printf '%s\n' "**Blavoro-Windows-Setup.exe** : l'installateur pour Windows 64 bits." "" \
+            "Application basée sur Fluxer, sous licence AGPL-3.0. Projet indépendant, ni édité ni approuvé par Fluxer Platform AB. Le code source de cette version est dans blavoro-source-windows.tar.gz." > notes.md
+          gh release create "windows-$VERSION" Blavoro-Windows-Setup.exe blavoro-source-windows.tar.gz \
+            --target "$GITHUB_SHA" --title "$NOM pour Windows $VERSION" --notes-file notes.md --latest
 
   android:
     if: inputs.applis != 'Windows'

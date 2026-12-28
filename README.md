@@ -8,7 +8,7 @@ BLAVORO est un projet indépendant, basé sur Fluxer. Il n'est ni édité ni app
 
 1. Crée un dépôt **public** sur GitHub et mets-y tout le contenu de ce dossier, y compris le dossier `.github`.
 2. Ouvre l'onglet **Actions**, puis **Compiler BLAVORO**, puis **Run workflow**.
-3. Quand c'est terminé, ouvre l'exécution et télécharge en bas de page `appli-windows` et `appli-android`.
+3. Quand c'est terminé, l'installateur Windows est dans **Releases**. L'APK d'essai se télécharge en bas de la page de l'exécution, sous `appli-android`.
 
 ## Navigateur
 
