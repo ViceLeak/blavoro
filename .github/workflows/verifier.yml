@@ -1,0 +1,68 @@
+name: Vérifier BLAVORO
+
+# Compare le code original de Fluxer et le code BLAVORO avec les vérifications officielles de Fluxer.
+# Ne fabrique et ne publie aucune application.
+on:
+  workflow_dispatch:
+  push:
+    branches: [blavoro/develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verifier-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  comparer:
+    name: ${{ matrix.code }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [original, blavoro]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: none
+      CARGO_INCREMENTAL: "0"
+      PNPM_TEST_WORKSPACE_CONCURRENCY: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: blavoro
+      - id: ref
+        run: echo "fluxer=$(python3 -c 'import json; print(json.load(open("blavoro/blavoro.config.json"))["fluxer_pc"])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: fluxerapp/fluxer
+          ref: ${{ steps.ref.outputs.fluxer }}
+          path: source
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+      - name: Appliquer BLAVORO
+        if: matrix.code == 'blavoro'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq librsvg2-bin python3-pil
+          /usr/bin/python3 blavoro/outils/renommer_pc.py source
+          SRC="$PWD/source" STUBS=1 node --import ./blavoro/tests/hook.mjs --test blavoro/tests/maj.test.mjs
+          git -C source add -A
+      - name: Installer pnpm
+        run: |
+          npm install --global "$(node -p 'require("./source/package.json").packageManager')"
+      - name: Installer les dépendances
+        working-directory: source
+        run: tools/ci/run.sh ci --step install_dependencies
+      - name: Vérifier les types
+        if: ${{ !cancelled() }}
+        working-directory: source
+        run: tools/ci/run.sh ci --step typecheck
+      - name: Lancer les tests de Fluxer
+        if: ${{ !cancelled() }}
+        working-directory: source
+        run: tools/ci/run.sh ci --step test

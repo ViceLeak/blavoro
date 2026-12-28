@@ -1,5 +1,5 @@
 """Fonctions partagées par les scripts de renommage."""
-import io, json, re, subprocess, tempfile
+import base64, colorsys, hashlib, io, json, os, shutil, re, subprocess, tempfile
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
@@ -13,9 +13,26 @@ for cle, motif in {
     "id_android": r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+",
     "id_windows": r"[a-z][a-z0-9_]*",
     "clsid_windows": r"\{[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\}",
+    "depot": r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+",
+    "phase": r"(Alpha|Beta|)",
+    "serie_version": r"[0-9]+\.[0-9]+",
+    "langue": r"([a-z]{2}(-[A-Z]{2})?|)",
+    "cle_publique_maj": r"([A-Za-z0-9+/]{58,62}={0,2}|)",
 }.items():
     if not re.fullmatch(motif, CFG[cle]):
         raise SystemExit(f"blavoro.config.json : la valeur de « {cle} » n'est pas valable : {CFG[cle]!r}")
+for cle, valeur in CFG["palette"].items():
+    if not re.fullmatch(r"#[0-9A-Fa-f]{6}", valeur):
+        raise SystemExit(f"blavoro.config.json : la couleur « {cle} » n'est pas valable : {valeur!r}")
+if CFG["cle_publique_maj"] and len(base64.b64decode(CFG["cle_publique_maj"])) != 44:
+    raise SystemExit("blavoro.config.json : « cle_publique_maj » n'est pas une clé publique Ed25519.")
+
+
+def tsl(hexa):
+    """Teinte (degrés), saturation (%) et luminosité (%) d'une couleur #RRVVBB."""
+    r, v, b = (int(hexa[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, l, s = colorsys.rgb_to_hls(r, v, b)
+    return round(h * 360), round(s * 100), round(l * 100, 1)
 
 
 class Source:
@@ -92,12 +109,22 @@ def svg(corps, boite="0 0 512 512", attributs=""):
 
 
 def dessiner(source_svg, taille):
+    """Dessine le SVG avec rsvg-convert ou, s'il est absent (Windows), relit l'image déjà enregistrée dans logo/rendu."""
     from PIL import Image
-    with tempfile.NamedTemporaryFile("w", suffix=".svg") as f:
+    rendu = RACINE / "logo" / "rendu" / f"{hashlib.sha256(source_svg.encode()).hexdigest()[:16]}-{taille}.png"
+    if not shutil.which("rsvg-convert"):
+        if not rendu.exists():
+            raise SystemExit("Le logo ou sa couleur a changé : lance d'abord ce script sous Linux (ou WSL) avec "
+                             "librsvg2-bin et la variable BLAVORO_ENREGISTRER_RENDU=1, ou ajoute logo/icone.png.")
+        return Image.open(rendu).convert("RGBA")
+    with tempfile.NamedTemporaryFile("w", suffix=".svg", encoding="utf-8") as f:
         f.write(source_svg)
         f.flush()
         png = subprocess.run(["rsvg-convert", "-w", str(taille), "-h", str(taille), f.name],
                              check=True, capture_output=True).stdout
+    if os.environ.get("BLAVORO_ENREGISTRER_RENDU"):
+        rendu.parent.mkdir(exist_ok=True)
+        rendu.write_bytes(png)
     return Image.open(io.BytesIO(png)).convert("RGBA")
 
 

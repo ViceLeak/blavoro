@@ -8,6 +8,14 @@ on:
         type: choice
         options: [Windows et Android, Windows, Android]
         default: Windows et Android
+      publier:
+        description: Publier la version Windows (elle sera proposée à tous les utilisateurs)
+        type: boolean
+        default: false
+      nouveautes:
+        description: Nouveautés affichées dans l'application (séparer les lignes par |)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -27,6 +35,8 @@ jobs:
       nom: ${{ steps.v.outputs.nom }}
       id_windows: ${{ steps.v.outputs.id_windows }}
       editeur: ${{ steps.v.outputs.editeur }}
+      phase: ${{ steps.v.outputs.phase }}
+      cle_publique_maj: ${{ steps.v.outputs.cle_publique_maj }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - id: v
@@ -36,6 +46,9 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, re, os, subprocess
+          c = json.load(open("blavoro.config.json", encoding="utf-8"))
+          serie = c["serie_version"]
+          assert re.fullmatch(r"[0-9]+\.[0-9]+", serie), "serie_version"
           if os.environ["APPLIS"] != "Android":
               repo = os.environ["GITHUB_REPOSITORY"]
               pages = json.loads(subprocess.check_output([
@@ -48,19 +61,18 @@ jobs:
                           continue
                       if "<!-- blavoro-public-v1 -->" not in (item.get("body") or ""):
                           continue
-                      m = re.search(r" pour Windows v1\.0\.([0-9]+)$", item.get("name") or "")
+                      m = re.search(r" pour Windows v([0-9]+\.[0-9]+)\.([0-9]+)$", item.get("name") or "")
                       if not m:
                           raise SystemExit("Titre de publication Blavoro invalide")
-                      if m:
-                          last = max(last, int(m[1]))
-              print(f"public_version=1.0.{last + 1}")
+                      if m[1] == serie:
+                          last = max(last, int(m[2]))
+              print(f"public_version={serie}.{last + 1}")
           from datetime import datetime, timezone
-          c = json.load(open("blavoro.config.json", encoding="utf-8"))
           n = datetime.now(timezone.utc)
           print(f"version={n.year}.{n.month}{n.day:02d}.{int(n.strftime('%H%M%S'))}")
           for k in ("fluxer_pc", "fluxer_mobile"):
               assert re.fullmatch(r"[0-9a-f]{40}", c[k]), k
-          for k in ("fluxer_pc", "fluxer_mobile", "nom", "id_windows", "editeur"):
+          for k in ("fluxer_pc", "fluxer_mobile", "nom", "id_windows", "editeur", "phase", "cle_publique_maj"):
               assert "\n" not in c[k], k
               print(f"{k}={c[k]}")
           PY
@@ -95,9 +107,10 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -yq librsvg2-bin python3-pil
           /usr/bin/python3 blavoro/outils/renommer_pc.py source
-          git -C source diff --binary > blavoro.patch
+          git -C source add -A
+          git -C source diff --cached --binary > blavoro.patch
           tar --exclude-vcs -czf blavoro-source-windows.tar.gz source
-          git -C source -c user.name=BLAVORO -c user.email=blavoro@users.noreply.github.com commit -qam BLAVORO
+          git -C source -c user.name=BLAVORO -c user.email=blavoro@users.noreply.github.com commit -qm BLAVORO
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.1"
@@ -108,6 +121,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 26
+      - name: Tester le module de mise à jour
+        run: node --import ./blavoro/tests/hook.mjs --test blavoro/tests/maj.test.mjs
+        env:
+          SRC: ${{ github.workspace }}/source
+          STUBS: "1"
       - run: $CI_FLUXER setup_pnpm
       - run: $CI_FLUXER install_dependencies
         working-directory: source/fluxer_desktop
@@ -171,7 +189,8 @@ jobs:
         run: |
           git -C source apply ../blavoro.patch
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git -C source -c user.name=BLAVORO -c user.email=blavoro@users.noreply.github.com commit -qam BLAVORO
+          git -C source add -A
+          git -C source -c user.name=BLAVORO -c user.email=blavoro@users.noreply.github.com commit -qm BLAVORO
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: "1.100.1"
@@ -241,14 +260,23 @@ jobs:
           $pkg = Get-Item -LiteralPath (Join-Path $feed.DirectoryName $full[0].FileName) -ErrorAction Stop
           if ($pkg.Length -ne $full[0].Size -or (Get-FileHash $pkg.FullName -Algorithm SHA256).Hash -ne $full[0].SHA256) { throw "Paquet Windows corrompu" }
           Copy-Item -LiteralPath $feed.FullName,$pkg.FullName -Destination "$env:GITHUB_WORKSPACE\sortie"
+      # Même méthode que Fluxer : un fichier .portable à côté de l'exe garde les données dans le dossier de l'appli.
+      - name: Fabriquer la version portable
+        run: |
+          New-Item -ItemType File -Force "$env:DOSSIER_APPLI\.portable" | Out-Null
+          7z a -tzip -mx=5 "$env:GITHUB_WORKSPACE\sortie\Blavoro-Portable.zip" "$env:DOSSIER_APPLI\*"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item "$env:DOSSIER_APPLI\.portable"
+          if (-not (7z l "$env:GITHUB_WORKSPACE\sortie\Blavoro-Portable.zip" | Select-String -SimpleMatch ".portable")) { throw "Marqueur portable absent" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: appli-windows
           path: sortie/*
           if-no-files-found: error
 
-  # Publié seulement si l'application a démarré correctement pendant l'essai.
+  # Publié seulement si c'est demandé et si l'application a démarré correctement pendant l'essai.
   publier:
+    if: inputs.publier
     needs: [version, interface, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -259,6 +287,9 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       PUBLIC_VERSION: ${{ needs.version.outputs.public_version }}
       NOM: ${{ needs.version.outputs.nom }}
+      PHASE: ${{ needs.version.outputs.phase }}
+      CLE_PUBLIQUE: ${{ needs.version.outputs.cle_publique_maj }}
+      NOUVEAUTES: ${{ inputs.nouveautes }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -268,12 +299,32 @@ jobs:
         with:
           name: source-windows
           path: .
+      - name: Signer le manifeste de mise à jour
+        if: env.CLE_PUBLIQUE != ''
+        env:
+          CLE_PRIVEE: ${{ secrets.MAJ_CLE_PRIVEE }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createPrivateKey, createPublicKey, sign, verify} from 'node:crypto';
+          import {readFileSync, writeFileSync} from 'node:fs';
+          if (!process.env.CLE_PRIVEE) throw new Error('Le secret MAJ_CLE_PRIVEE manque.');
+          const privee = createPrivateKey({key: Buffer.from(process.env.CLE_PRIVEE, 'base64'), format: 'der', type: 'pkcs8'});
+          const publique = createPublicKey({key: Buffer.from(process.env.CLE_PUBLIQUE, 'base64'), format: 'der', type: 'spki'});
+          const manifeste = readFileSync('releases.win.json');
+          const signature = sign(null, manifeste, privee);
+          if (!verify(null, manifeste, publique, signature)) throw new Error('La clé privée ne correspond pas à cle_publique_maj.');
+          writeFileSync('releases.win.json.sig', signature.toString('base64'));
+          JS
       - run: |
-          printf '%s\n' "**Blavoro-Windows-Setup.exe** : l'installateur pour Windows 64 bits." "" \
-            "Application basée sur Fluxer, sous licence AGPL-3.0. Projet indépendant, ni édité ni approuvé par Fluxer Platform AB. Le code source de cette version est dans blavoro-source-windows.tar.gz." > notes.md
+          { echo '<!-- nouveautes -->'; printf '%s\n' "${NOUVEAUTES:-Améliorations et corrections.}" | tr '|' '\n' | sed 's/^ */- /'; echo '<!-- /nouveautes -->'; echo; } > notes.md
+          printf '%s\n' "**Blavoro-Windows-Setup.exe** : l'installateur pour Windows 64 bits." "**Blavoro-Portable.zip** : version sans installation, à décompresser." "" \
+            "Application basée sur Fluxer, sous licence AGPL-3.0. Projet indépendant, ni édité ni approuvé par Fluxer Platform AB. Le code source de cette version est dans blavoro-source-windows.tar.gz." >> notes.md
           echo '<!-- blavoro-public-v1 -->' >> notes.md
-          gh release create "windows-$VERSION" Blavoro-Windows-Setup.exe releases.win.json *-full.nupkg blavoro-source-windows.tar.gz \
-            --target "$GITHUB_SHA" --title "$NOM pour Windows v$PUBLIC_VERSION" --notes-file notes.md --latest
+          # Le titre doit finir par « pour Windows vX.Y.Z » : les applications installées le lisent.
+          fichiers=(Blavoro-Windows-Setup.exe Blavoro-Portable.zip releases.win.json *-full.nupkg blavoro-source-windows.tar.gz)
+          [ -f releases.win.json.sig ] && fichiers+=(releases.win.json.sig)
+          gh release create "windows-$VERSION" "${fichiers[@]}" \
+            --target "$GITHUB_SHA" --title "$NOM${PHASE:+ $PHASE} pour Windows v$PUBLIC_VERSION" --notes-file notes.md --latest
 
   android:
     if: inputs.applis != 'Windows'

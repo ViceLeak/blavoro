@@ -1,0 +1,4 @@
+fluxer.env
+.env
+.env.avant-*
+sauvegardes/

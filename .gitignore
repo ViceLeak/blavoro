@@ -1,3 +1,6 @@
 *.jks
 key.properties
 __pycache__/
+
+travail/
+__pycache__/

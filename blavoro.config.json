@@ -2,11 +2,27 @@
   "nom": "BLAVORO",
   "domaine": "chat.nexorahost.fr",
   "editeur": "BLAVORO",
+  "depot": "ViceLeak/blavoro",
+  "phase": "Alpha",
+  "serie_version": "1.0",
+  "langue": "fr",
   "email_support": "",
   "couleur": "#6A35F5",
+  "palette": {
+    "fond": "#0B0D14",
+    "fond_secondaire": "#111420",
+    "panneaux": "#181C2A",
+    "principale": "#5865F2",
+    "secondaire": "#845EF7",
+    "accent": "#38BDF8",
+    "succes": "#22C55E",
+    "avertissement": "#F59E0B",
+    "erreur": "#EF4444"
+  },
   "id_android": "fr.nexorahost.blavoro",
   "id_windows": "blavoro",
   "clsid_windows": "{7C1F0B52-9E0D-4C0B-9A57-5B1A6E2D8F41}",
+  "cle_publique_maj": "",
   "fluxer_pc": "e96e1ba3285a6b8ee8daf29a0b60e3ddd649af1e",
   "fluxer_mobile": "788a0da91f6743b3cb5c0efe364731b84b8faace"
 }

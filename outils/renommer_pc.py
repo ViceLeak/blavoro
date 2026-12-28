@@ -3,7 +3,7 @@
 
 Usage : python3 outils/renommer_pc.py dossier_de_fluxer
 """
-import re, sys, subprocess
+import os, re, sys, subprocess
 from commun import *
 
 s = Source(sys.argv[1])
@@ -12,76 +12,102 @@ SITE = f"https://{DOMAINE}"
 PC = "fluxer_desktop"
 APP = "fluxer_app/src"
 
-# Utiliser le sélecteur natif uniquement sur l'écran de connexion Windows.
-for nom_patch in ("changer-instance.patch", "mise-a-jour.patch"):
-    patch = (RACINE / "outils" / nom_patch).read_bytes().replace(b"\r\n", b"\n")
-    subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=s.d, input=patch, check=True)
-    s.modifies.update(re.findall(r"^\+\+\+ b/(.+)$", patch.decode(), flags=re.M))
+# Bouton « Changer d'instance » sur l'écran de connexion Windows.
+patch = (RACINE / "outils" / "changer-instance.patch").read_bytes().replace(b"\r\n", b"\n")
+subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=s.d, input=patch, check=True)
+s.modifies.update(re.findall(r"^\+\+\+ b/(.+)$", patch.decode(), flags=re.M))
 
-import os
-# Le numéro public reste distinct de la version technique de Velopack.
-public = os.environ.get("BLAVORO_PUBLIC_VERSION", "1.0.0")
-if not re.fullmatch(r"1\.0\.[0-9]+", public):
+# Fichiers propres à BLAVORO. Le numéro public vient de la publication GitHub (voir compiler.yml).
+public = os.environ.get("BLAVORO_PUBLIC_VERSION") or CFG["serie_version"] + ".0"
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", public):
     raise SystemExit("Version publique BLAVORO invalide")
-s.remplacer(f"{APP}/features/app/components/layout/NativeTitlebar.tsx",
-    ("{platform === 'windows' && <BlavoroUpdateButton />}",
-     """{platform === 'windows' && (
-							<span title="Version installée" data-flx="app.native-titlebar.blavoro-version"
-								style={{fontSize: '12px', fontWeight: 600, marginInline: '8px', whiteSpace: 'nowrap', flexShrink: 0}}>
-								v""" + public + """
-							</span>
-						)}
-						{platform === 'windows' && <BlavoroUpdateButton />}"""))
-s.remplacer(f"{PC}/src/main/IpcHandlers.ts",
-    ("const blavoroRepository =", f"const blavoroPublicVersion = '{public}';\nconst blavoroRepository ="),
-    ("tag_name: string;", "tag_name: string;\n\t\t\tname?: string;"),
-    ("const latest = match[1];", r"""const latest = match[1];
-		const nextLabel = / pour Windows v(1\.0\.[0-9]+)$/.exec(release.name ?? '')?.[1] ?? 'mise à jour';"""),
-    ("'Version installée · ' + current", "'Version installée · ' + blavoroPublicVersion"),
-    ("`BLAVORO ${current} → ${latest}", "`BLAVORO ${blavoroPublicVersion} → ${nextLabel}"))
+VALEURS = {
+    "@@VERSION_PUBLIQUE@@": public,
+    "@@VERSION_COMPLETE@@": f"{CFG['phase']} {public}".strip(),
+    "@@PHASE@@": CFG["phase"],
+    "@@DEPOT@@": CFG["depot"],
+    "@@ID_PAQUET@@": f"{WIN}_desktop",
+    "@@CLE_PUBLIQUE@@": CFG["cle_publique_maj"],
+}
+for source in sorted((RACINE / "ajouts").rglob("*.ts*")):
+    texte = source.read_text("utf-8")
+    for jeton, valeur in VALEURS.items():
+        texte = texte.replace(jeton, valeur)
+    if "@@" in texte:
+        raise SystemExit(f"{source.name} : une valeur n'a pas été remplacée")
+    f = source.relative_to(RACINE / "ajouts")
+    if (s.d / f).exists():
+        raise SystemExit(f"{f} existe maintenant dans Fluxer : renomme l'ajout BLAVORO")
+    s.octets(f, texte.encode("utf-8"))
 
-
-# État déjà contrôlé par le module de mise à jour. Pas de second appel HTTP.
+# Mises à jour : raccorder le module BLAVORO aux points d'entrée de Fluxer.
 s.remplacer(f"{PC}/src/main/IpcHandlers.ts",
-    ("let blavoroDeferred =", "let blavoroAvailable = '';\nlet blavoroDeferred ="),
-    ("if (blavoroVersionNumber(latest) <= blavoroVersionNumber(current)) {", """if (blavoroVersionNumber(latest) <= blavoroVersionNumber(current)) {
-            blavoroAvailable = '';"""),
-    ("if (automatic && (blavoroTimer === null || !blavoroVisible())) return;", """blavoroAvailable = nextLabel.startsWith('1.0.') ? nextLabel : '';
-        if (automatic && (blavoroTimer === null || !blavoroVisible())) return;"""),
-    ("message: 'Une mise à jour est disponible'", "message: blavoroAvailable ? `Version ${blavoroAvailable} disponible` : 'Une mise à jour est disponible'"),
-    ("ipcMain.handle('blavoro-check-update',", """ipcMain.handle('blavoro-available', (event) => {
-        requirePrivilegedRendererDocumentSender(event, 'blavoro-available');
-        return blavoroAvailable;
-    });
-    ipcMain.handle('blavoro-check-update',"""),
-    ("ipcMain.removeHandler('blavoro-check-update');", "ipcMain.removeHandler('blavoro-available');\n    ipcMain.removeHandler('blavoro-check-update');"))
+    ("import {DesktopBrowserHandoff} from", "import {cleanupBlavoroUpdate, registerBlavoroUpdate} from '@electron/main/BlavoroUpdate';\nimport {DesktopBrowserHandoff} from"),
+    ("export function registerIpcHandlers(): void {\n", "export function registerIpcHandlers(): void {\n\tregisterBlavoroUpdate();\n"),
+    ("export function cleanupIpcHandlers(_options: {quitting?: boolean} = {}): void {\n",
+     "export function cleanupIpcHandlers(_options: {quitting?: boolean} = {}): void {\n\tcleanupBlavoroUpdate();\n"))
 s.remplacer(f"{PC}/src/preload/index.ts",
-    ("{blavoroCheckUpdate: () => Promise<void>}", "{blavoroCheckUpdate: () => Promise<void>; blavoroAvailable: () => Promise<string>}"),
-    ("blavoroCheckUpdate: () => ipcRenderer.invoke", "blavoroAvailable: () => ipcRenderer.invoke('blavoro-available'),\n    blavoroCheckUpdate: () => ipcRenderer.invoke"))
+    ("const api: ElectronAPI = {\n", """const api: ElectronAPI & {
+	blavoroMajEtat: () => Promise<unknown>;
+	blavoroMajVerifier: () => Promise<void>;
+} = {
+	blavoroMajEtat: () => ipcRenderer.invoke('blavoro-maj-etat'),
+	blavoroMajVerifier: () => ipcRenderer.invoke('blavoro-maj-verifier'),
+"""))
 s.remplacer(f"{APP}/features/app/components/layout/NativeTitlebar.tsx",
-    ("{blavoroCheckUpdate?: () => Promise<void>}", "{blavoroCheckUpdate?: () => Promise<void>; blavoroAvailable?: () => Promise<string>}"),
-    ("const check = api?.blavoroCheckUpdate;", """const check = api?.blavoroCheckUpdate;
-    const [available, setAvailable] = useState('');
-    const readVersion = api?.blavoroAvailable;
-    useEffect(() => {
-        if (!readVersion) return;
-        let active = true;
-        const refresh = () => {
-            if (!document.hidden) void readVersion().then(value => { if (active) setAvailable(value); }).catch(() => {});
-        };
-        refresh();
-        const timer = window.setInterval(refresh, 30000);
-        window.addEventListener('focus', refresh);
-        document.addEventListener('visibilitychange', refresh);
-        return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
-    }, [readVersion, busy]);"""),
-    ("'Rechercher une mise à jour de BLAVORO';", "available ? `Vérifier la mise à jour v${available}` : 'Rechercher une mise à jour de BLAVORO';"),
-    ("<button\n\t\t\ttype=\"button\"\n\t\t\tclassName={NATIVE_TITLEBAR_CLASS.action}", """<>
-        {available && <span role="status" style={{flexShrink: 0, fontSize: '12px', marginInline: '5px', whiteSpace: 'nowrap', fontWeight: 600}}>v{available} disponible</span>}
-        <button
-            type="button"
-            className={NATIVE_TITLEBAR_CLASS.action}"""),
-    ('data-flx="app.native-titlebar.blavoro-update.icon" />\n\t\t</button>', 'data-flx="app.native-titlebar.blavoro-update.icon" />\n\t\t</button></>'))
+    ("import {NativeDownloads} from", "import {BlavoroUpdate} from '@app/features/app/components/layout/BlavoroUpdate';\nimport {NativeDownloads} from"),
+    ("\t\t\t\t\t\t{!isSystemTitleBarActive() && <NativeWindowControls",
+     "\t\t\t\t\t\t{platform === 'windows' && <BlavoroUpdate />}\n\t\t\t\t\t\t{!isSystemTitleBarActive() && <NativeWindowControls"))
+# Version BLAVORO toujours visible dans les paramètres, au-dessus des versions techniques de Fluxer.
+s.remplacer(f"{APP}/features/app/components/dialogs/components/ClientInfo.tsx",
+    ("import Config from", "import {BLAVORO_VERSION} from '@app/features/app/components/layout/BlavoroUpdate';\nimport Config from"),
+    ("\t\t\t\t\t{desktopBuildLabel && <span",
+     f"\t\t\t\t\t<span data-flx=\"app.client-info.blavoro\">{NOM} {{BLAVORO_VERSION}}</span>\n\t\t\t\t\t{{desktopBuildLabel && <span"))
+
+# Langue par défaut, tant que l'utilisateur n'en a pas choisi une autre.
+if CFG["langue"]:
+    s.remplacer(f"{APP}/app/I18n.ts",
+        ("function detectPreferredLocale(", f"const BLAVORO_LOCALE: string = '{CFG['langue']}';\n\nfunction detectPreferredLocale("),
+        ("\tconst nativeLocale = getNativeLocaleIdentifier();\n", "\tconst nativeLocale = BLAVORO_LOCALE || getNativeLocaleIdentifier();\n"))
+
+# Cohabitation : ne pas prendre les liens fluxer:// à l'appli Fluxer si elle est déjà installée.
+s.remplacer(f"{PC}/src/main/DeepLinks.ts",
+    ("\tif (app.isPackaged) {\n\t\tapp.setAsDefaultProtocolClient(APP_PROTOCOL);",
+     f"""\tconst autreAppli =
+\t\tprocess.platform === 'win32' && !app.isDefaultProtocolClient(APP_PROTOCOL)
+\t\t\t? app.getApplicationNameForProtocol(APP_PROTOCOL_SCHEME + '//')
+\t\t\t: '';
+\tif (app.isPackaged && (autreAppli === '' || autreAppli.includes('{NOM}'))) {{
+\t\tapp.setAsDefaultProtocolClient(APP_PROTOCOL);"""))
+
+# Palette : uniquement par le système de couleurs de Fluxer, qui génère toutes les variables CSS.
+P = {k: tsl(v) for k, v in CFG["palette"].items()}
+
+
+def famille(nom, couleur):
+    h, sat, _ = P[couleur]
+    return (rf"(\n\t{nom}: \{{hue: )\d+(, saturation: )\d+", rf"\g<1>{h}\g<2>{sat}")
+
+
+# La luminosité haute est calculée pour que le 2e niveau (position 0,16) tombe sur « fond_secondaire ».
+bas = P["fond"][2]
+haut = round(bas + (P["fond_secondaire"][2] - bas) / (1 - 0.84 ** 2), 1)
+s.motif(f"{APP}/features/theme/utils/ColorSystemPalette.ts",
+        famille("neutralDark", "fond_secondaire"), famille("brand", "principale"), famille("link", "accent"),
+        famille("accentPurple", "secondaire"), famille("statusOnline", "succes"),
+        famille("statusIdle", "avertissement"), famille("statusDanger", "erreur"),
+        (r"(darkSurface: \{\n\t\tfamily: 'neutralDark',\n\t\trange: )\[5, 24\]", rf"\g<1>[{bas}, {haut}]"))
+lum = P["principale"][2]
+s.remplacer("fluxer_app/scripts/GenerateColorSystem.ts",
+    ("{name: '--brand-primary', family: 'brand', lightness: 55,", f"{{name: '--brand-primary', family: 'brand', lightness: {lum},"))
+for f in (f"{APP}/rail/RailApp.module.css", f"{APP}/tabstrip/StripApp.module.css"):
+    s.remplacer(f, ("--brand-primary: #4641d9;", f"--brand-primary: {CFG['palette']['principale']};"))
+s.remplacer(f"{APP}/features/app/components/layout/AuthLayout.module.css",
+    ("--auth-hero-from: #4641d9;", f"--auth-hero-from: {CFG['palette']['principale']};"))
+s.remplacer(f"{PC}/src/splash/index.css",
+    ("--brand: #4641d9;", f"--brand: {CFG['palette']['principale']};"),
+    ("--brand-bright: #5b56e8;", f"--brand-bright: {CFG['palette']['secondaire']};"),
+    ("--window-background: #1a1a1a;", f"--window-background: {CFG['palette']['fond']};"))
 
 # En mode hors ligne, le gestionnaire de modules ne journalise pas la version servie.
 # Publier la version lue dans renderer/version.json pour le test de démarrage.
