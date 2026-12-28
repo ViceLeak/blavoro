@@ -26,7 +26,7 @@ if not re.fullmatch(r"1\.0\.[0-9]+", public):
 s.remplacer(f"{APP}/features/app/components/layout/NativeTitlebar.tsx",
     ("{platform === 'windows' && <BlavoroUpdateButton />}",
      """{platform === 'windows' && (
-							<span data-flx="app.native-titlebar.blavoro-version"
+							<span title="Version installée" data-flx="app.native-titlebar.blavoro-version"
 								style={{fontSize: '12px', fontWeight: 600, marginInline: '8px', whiteSpace: 'nowrap', flexShrink: 0}}>
 								v""" + public + """
 							</span>
@@ -40,6 +40,48 @@ s.remplacer(f"{PC}/src/main/IpcHandlers.ts",
     ("'Version installée · ' + current", "'Version installée · ' + blavoroPublicVersion"),
     ("`BLAVORO ${current} → ${latest}", "`BLAVORO ${blavoroPublicVersion} → ${nextLabel}"))
 
+
+# État déjà contrôlé par le module de mise à jour. Pas de second appel HTTP.
+s.remplacer(f"{PC}/src/main/IpcHandlers.ts",
+    ("let blavoroDeferred =", "let blavoroAvailable = '';\nlet blavoroDeferred ="),
+    ("if (blavoroVersionNumber(latest) <= blavoroVersionNumber(current)) {", """if (blavoroVersionNumber(latest) <= blavoroVersionNumber(current)) {
+            blavoroAvailable = '';"""),
+    ("if (automatic && (blavoroTimer === null || !blavoroVisible())) return;", """blavoroAvailable = nextLabel.startsWith('1.0.') ? nextLabel : '';
+        if (automatic && (blavoroTimer === null || !blavoroVisible())) return;"""),
+    ("message: 'Une mise à jour est disponible'", "message: blavoroAvailable ? `Version ${blavoroAvailable} disponible` : 'Une mise à jour est disponible'"),
+    ("ipcMain.handle('blavoro-check-update',", """ipcMain.handle('blavoro-available', (event) => {
+        requirePrivilegedRendererDocumentSender(event, 'blavoro-available');
+        return blavoroAvailable;
+    });
+    ipcMain.handle('blavoro-check-update',"""),
+    ("ipcMain.removeHandler('blavoro-check-update');", "ipcMain.removeHandler('blavoro-available');\n    ipcMain.removeHandler('blavoro-check-update');"))
+s.remplacer(f"{PC}/src/preload/index.ts",
+    ("{blavoroCheckUpdate: () => Promise<void>}", "{blavoroCheckUpdate: () => Promise<void>; blavoroAvailable: () => Promise<string>}"),
+    ("blavoroCheckUpdate: () => ipcRenderer.invoke", "blavoroAvailable: () => ipcRenderer.invoke('blavoro-available'),\n    blavoroCheckUpdate: () => ipcRenderer.invoke"))
+s.remplacer(f"{APP}/features/app/components/layout/NativeTitlebar.tsx",
+    ("{blavoroCheckUpdate?: () => Promise<void>}", "{blavoroCheckUpdate?: () => Promise<void>; blavoroAvailable?: () => Promise<string>}"),
+    ("const check = api?.blavoroCheckUpdate;", """const check = api?.blavoroCheckUpdate;
+    const [available, setAvailable] = useState('');
+    const readVersion = api?.blavoroAvailable;
+    useEffect(() => {
+        if (!readVersion) return;
+        let active = true;
+        const refresh = () => {
+            if (!document.hidden) void readVersion().then(value => { if (active) setAvailable(value); }).catch(() => {});
+        };
+        refresh();
+        const timer = window.setInterval(refresh, 30000);
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
+        return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+    }, [readVersion, busy]);"""),
+    ("'Rechercher une mise à jour de BLAVORO';", "available ? `Vérifier la mise à jour v${available}` : 'Rechercher une mise à jour de BLAVORO';"),
+    ("<button\n\t\t\ttype=\"button\"\n\t\t\tclassName={NATIVE_TITLEBAR_CLASS.action}", """<>
+        {available && <span role="status" style={{flexShrink: 0, fontSize: '12px', marginInline: '5px', whiteSpace: 'nowrap', fontWeight: 600}}>v{available} disponible</span>}
+        <button
+            type="button"
+            className={NATIVE_TITLEBAR_CLASS.action}"""),
+    ('data-flx="app.native-titlebar.blavoro-update.icon" />\n\t\t</button>', 'data-flx="app.native-titlebar.blavoro-update.icon" />\n\t\t</button></>'))
 
 # En mode hors ligne, le gestionnaire de modules ne journalise pas la version servie.
 # Publier la version lue dans renderer/version.json pour le test de démarrage.
