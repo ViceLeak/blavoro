@@ -1,0 +1,282 @@
+name: Compiler BLAVORO
+
+on:
+  workflow_dispatch:
+    inputs:
+      applis:
+        description: Applications à fabriquer
+        type: choice
+        options: [Windows et Android, Windows, Android]
+        default: Windows et Android
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      fluxer_pc: ${{ steps.v.outputs.fluxer_pc }}
+      fluxer_mobile: ${{ steps.v.outputs.fluxer_mobile }}
+      nom: ${{ steps.v.outputs.nom }}
+      id_windows: ${{ steps.v.outputs.id_windows }}
+      editeur: ${{ steps.v.outputs.editeur }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: v
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re
+          from datetime import datetime, timezone
+          c = json.load(open("blavoro.config.json", encoding="utf-8"))
+          n = datetime.now(timezone.utc)
+          print(f"version={n.year}.{n.month}{n.day:02d}.{int(n.strftime('%H%M%S'))}")
+          for k in ("fluxer_pc", "fluxer_mobile"):
+              assert re.fullmatch(r"[0-9a-f]{40}", c[k]), k
+          for k in ("fluxer_pc", "fluxer_mobile", "nom", "id_windows", "editeur"):
+              assert "\n" not in c[k], k
+              print(f"{k}={c[k]}")
+          PY
+
+  # L'interface est fabriquée sous Linux, comme le fait Fluxer, puis reprise par Windows.
+  interface:
+    if: inputs.applis != 'Android'
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BUILD_CHANNEL: stable
+      BUILD_VERSION: ${{ needs.version.outputs.version }}
+      FLUXER_OFFLINE: "1"
+      CI_FLUXER: cargo run --locked --quiet --manifest-path ${{ github.workspace }}/_ci/tools/ci/Cargo.toml -- build-desktop --step
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: blavoro
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: fluxerapp/fluxer
+          ref: ${{ needs.version.outputs.fluxer_pc }}
+          path: _ci
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: fluxerapp/fluxer
+          ref: ${{ needs.version.outputs.fluxer_pc }}
+          path: source
+      - name: Appliquer BLAVORO
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq librsvg2-bin python3-pil
+          /usr/bin/python3 blavoro/outils/renommer_pc.py source
+          git -C source diff --binary > blavoro.patch
+          tar --exclude-vcs -czf blavoro-source-windows.tar.gz source
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+      - run: $CI_FLUXER set_workdir_unix
+        env:
+          SUBST_TARGET: ${{ github.workspace }}/source
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+      - run: $CI_FLUXER setup_pnpm
+      - run: $CI_FLUXER install_dependencies
+        working-directory: source/fluxer_desktop
+      - run: $CI_FLUXER update_version
+        working-directory: source/fluxer_desktop
+      - run: $CI_FLUXER build_shared_assets
+        working-directory: source/fluxer_desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: interface
+          path: source/fluxer_desktop/dist/renderer
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: source-windows
+          path: blavoro-source-windows.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: modifications
+          path: blavoro.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    needs: [version, interface]
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      BUILD_CHANNEL: stable
+      BUILD_VERSION: ${{ needs.version.outputs.version }}
+      FLUXER_OFFLINE: "1"
+      NODE_ENV: production
+      FLUXER_DESKTOP_PRODUCTION: "true"
+      ARCH: x64
+      ELECTRON_ARCH: x64
+      PLATFORM: windows
+      NOM: ${{ needs.version.outputs.nom }}
+      ID_WINDOWS: ${{ needs.version.outputs.id_windows }}
+      EDITEUR: ${{ needs.version.outputs.editeur }}
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: fluxerapp/fluxer
+          ref: ${{ needs.version.outputs.fluxer_pc }}
+          path: _ci
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: fluxerapp/fluxer
+          ref: ${{ needs.version.outputs.fluxer_pc }}
+          path: source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: modifications
+          path: .
+      - name: Appliquer BLAVORO
+        run: git -C source apply ../blavoro.patch
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - run: cargo run --locked --quiet --manifest-path $env:GITHUB_WORKSPACE/_ci/tools/ci/Cargo.toml -- build-desktop --step ensure_python3_windows
+      - run: cargo run --locked --quiet --manifest-path $env:GITHUB_WORKSPACE/_ci/tools/ci/Cargo.toml -- build-desktop --step windows_paths
+        env:
+          SUBST_TARGET: ${{ github.workspace }}/source
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+      - run: cargo run --locked --quiet --manifest-path $env:GITHUB_WORKSPACE/_ci/tools/ci/Cargo.toml -- build-desktop --step setup_pnpm
+      - uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8
+        with:
+          arch: amd64
+      - run: cargo run --locked --quiet --manifest-path $env:GITHUB_WORKSPACE/_ci/tools/ci/Cargo.toml -- build-desktop --step install_rust_windows_targets
+      - run: cargo run --locked --quiet --manifest-path $env:GITHUB_WORKSPACE/_ci/tools/ci/Cargo.toml -- build-desktop --step install_dependencies
+        working-directory: W:\fluxer_desktop
+        env:
+          NODE_ENV: development
+      - run: cargo run --locked --quiet --manifest-path $env:GITHUB_WORKSPACE/_ci/tools/ci/Cargo.toml -- build-desktop --step update_version
+        working-directory: W:\fluxer_desktop
+      - name: Reprendre l'interface
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: interface
+          path: source/fluxer_desktop/dist/renderer
+      - name: Fabriquer l'application
+        working-directory: W:\fluxer_desktop
+        run: |
+          pnpm build --use-shared-renderer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec electron-builder --config electron-builder.config.cjs --win --x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem dist-electron -Recurse -Filter "$env:NOM.exe" | Select-Object -First 1
+          if (-not $exe) { throw "$env:NOM.exe est introuvable" }
+          "DOSSIER_APPLI=$($exe.DirectoryName)" >> $env:GITHUB_ENV
+      - name: Vérifier que l'application démarre
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: W:\fluxer_desktop
+        run: node scripts/release-check.mjs --app "$env:DOSSIER_APPLI" --channel stable --expect-renderer "$env:BUILD_VERSION" --expect-source bundled --package-origin http://127.0.0.1:9 --app-arg=--disable-gpu --timeout-seconds 240
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: "10.0.x"
+      - name: Fabriquer l'installateur
+        working-directory: W:\fluxer_desktop
+        run: |
+          dotnet tool install --tool-path .velopack vpk --version 1.2.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.velopack\vpk.exe --yes pack --packId "$($env:ID_WINDOWS)_desktop" --packVersion $env:BUILD_VERSION --packDir "$env:DOSSIER_APPLI" --mainExe "$env:NOM.exe" --packTitle "$env:NOM" --packAuthors "$env:EDITEUR" --shortcuts "Desktop,StartMenu" --runtime win-x64 --icon build_resources/icons-stable/icon.ico --outputDir dist-electron/installateur --delta None
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\sortie" | Out-Null
+          $setup = @(Get-ChildItem dist-electron/installateur -Filter "*Setup.exe")
+          if ($setup.Count -ne 1) { throw "Installateur introuvable" }
+          Copy-Item $setup[0].FullName "$env:GITHUB_WORKSPACE\sortie\Blavoro-Windows-Setup.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: appli-windows
+          path: sortie/*
+          if-no-files-found: error
+
+  android:
+    if: inputs.applis != 'Windows'
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: blavoro
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: fluxerapp/flutter_client
+          ref: ${{ needs.version.outputs.fluxer_mobile }}
+          submodules: recursive
+          path: source
+      - name: Appliquer BLAVORO
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq librsvg2-bin python3-pil
+          /usr/bin/python3 blavoro/outils/renommer_mobile.py source
+          tar --exclude-vcs -czf blavoro-source-android.tar.gz source
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Lire la version de Flutter utilisée par Fluxer
+        id: flutter
+        run: |
+          v="$(sed -n 's/^ *flutter-version: *//p' source/.github/workflows/android-stable-oss.yml | head -n1)"
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: axi92/flutter-action@72633a794ba0b23276fa4fc465a6cacb758a90c5
+        with:
+          channel: stable
+          flutter-version: ${{ steps.flutter.outputs.version }}
+      - name: Préparer
+        working-directory: source
+        run: |
+          dart tool/configure_build.dart --profile=oss
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          (cd fluxer && rustup toolchain install && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
+          flutter config --enable-native-assets
+          bash tool/apply_macos_pub_overrides.sh
+          flutter pub get
+          dart run build_runner build
+      - name: Préparer la signature
+        working-directory: source
+        env:
+          CLE: ${{ secrets.ANDROID_CLE_BASE64 }}
+          MOT_DE_PASSE: ${{ secrets.ANDROID_CLE_MOT_DE_PASSE }}
+        run: |
+          if [ -z "$CLE" ]; then
+            echo "::warning::Pas de clé Android : cet APK est signé avec une clé de test publique. Ne le diffuse pas, garde-le pour tes essais."
+            exit 0
+          fi
+          printf '%s' "$CLE" | base64 --decode > "$RUNNER_TEMP/blavoro.jks"
+          (umask 077; printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=blavoro\nstoreFile=%s\n' "$MOT_DE_PASSE" "$MOT_DE_PASSE" "$RUNNER_TEMP/blavoro.jks" > android/key.properties)
+      - name: Fabriquer l'APK
+        working-directory: source
+        run: |
+          flutter build apk --release --flavor stableUnifiedpush \
+            --build-name "$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml)" \
+            --build-number "$(( $(date +%s) / 60 ))" \
+            --dart-define-from-file=tool/dart_defines/fdroid.json \
+            --dart-define=PUSH_PROVIDER=unifiedpush \
+            --dart-define=BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          mkdir -p ../sortie
+          cp build/app/outputs/flutter-apk/app-stableunifiedpush-release.apk ../sortie/Blavoro-Android.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: appli-android
+          path: |
+            sortie/*
+            blavoro-source-android.tar.gz
+          if-no-files-found: error

@@ -1,0 +1,12 @@
+{
+  "nom": "BLAVORO",
+  "domaine": "chat.nexorahost.fr",
+  "editeur": "BLAVORO",
+  "email_support": "",
+  "couleur": "#6A35F5",
+  "id_android": "fr.nexorahost.blavoro",
+  "id_windows": "blavoro",
+  "clsid_windows": "{7C1F0B52-9E0D-4C0B-9A57-5B1A6E2D8F41}",
+  "fluxer_pc": "e96e1ba3285a6b8ee8daf29a0b60e3ddd649af1e",
+  "fluxer_mobile": "788a0da91f6743b3cb5c0efe364731b84b8faace"
+}
