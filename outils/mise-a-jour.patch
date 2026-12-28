@@ -56,7 +56,7 @@ index ea46222..7ad5f5c 100644
  					</>
  				)}
 diff --git a/fluxer_desktop/src/main/IpcHandlers.ts b/fluxer_desktop/src/main/IpcHandlers.ts
-index 07f8102..060bd7a 100644
+index 07f8102..81bfeb4 100644
 --- a/fluxer_desktop/src/main/IpcHandlers.ts
 +++ b/fluxer_desktop/src/main/IpcHandlers.ts
 @@ -1,5 +1,11 @@
@@ -71,7 +71,7 @@ index 07f8102..060bd7a 100644
  import {APP_PROTOCOL, DESKTOP_APP_ORIGIN, DESKTOP_PREBOOT_THEME_CHANNEL} from '@electron/common/Constants';
  import {
  	type DesktopTroubleshootingSettings,
-@@ -262,7 +268,166 @@ export function applyUnreadBadge(badge: number): void {
+@@ -262,7 +268,204 @@ export function applyUnreadBadge(badge: number): void {
  	setDesktopTrayUnreadBadge(badge);
  }
  
@@ -139,7 +139,34 @@ index 07f8102..060bd7a 100644
 +	throw new Error('Fichier indisponible');
 +}
 +
-+async function blavoroCheckRelease(): Promise<void> {
++let blavoroTimer: ReturnType<typeof setTimeout> | null = null;
++let blavoroDeferred = '';
++let blavoroRemindAt = 0;
++
++function blavoroVisible(): boolean {
++	const win = getMainWindow();
++	return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
++}
++
++function blavoroRequest(automatic: boolean): Promise<void> {
++	blavoroPending ??= blavoroCheckRelease(automatic).finally(() => { blavoroPending = null; });
++	return blavoroPending;
++}
++
++function blavoroSchedule(delay: number): void {
++	if (blavoroTimer !== null) clearTimeout(blavoroTimer);
++	blavoroTimer = setTimeout(() => {
++		if (!blavoroVisible()) {
++			blavoroSchedule(60000);
++			return;
++		}
++		blavoroSchedule(4 * 60 * 60 * 1000);
++		void blavoroRequest(true).catch(error => log.error('[BLAVORO] Vérification automatique', error));
++	}, delay);
++}
++
++async function blavoroCheckRelease(automatic = false): Promise<void> {
++	let accepted = false;
 +	const title = 'Mises à jour de BLAVORO';
 +	const current = app.getVersion();
 +	let stage = 'Publication GitHub';
@@ -163,7 +190,9 @@ index 07f8102..060bd7a 100644
 +			throw new Error('Publication Windows non reconnue');
 +		}
 +		const latest = match[1];
++		if (automatic && latest === blavoroDeferred && Date.now() < blavoroRemindAt) return;
 +		if (blavoroVersionNumber(latest) <= blavoroVersionNumber(current)) {
++			if (automatic) return;
 +			await dialog.showMessageBox({title, type: 'info', message: 'BLAVORO est à jour.', detail: 'Version installée · ' + current});
 +			return;
 +		}
@@ -192,12 +221,18 @@ index 07f8102..060bd7a 100644
 +			asset.digest?.toLowerCase() !== 'sha256:' + target.SHA256.toLowerCase()) {
 +			throw new Error('Paquet ou empreinte SHA-256 incompatible');
 +		}
++		if (automatic && (blavoroTimer === null || !blavoroVisible())) return;
 +		const result = await dialog.showMessageBox({
 +			title, type: 'info', message: 'Une mise à jour est disponible',
 +			detail: `BLAVORO ${current} → ${latest} (${Math.ceil(asset.size / 1048576)} Mo)\n\nUne fois le téléchargement terminé, BLAVORO quittera puis redémarrera automatiquement. Les appels en cours seront interrompus.`,
 +			buttons: ['Mettre à jour et redémarrer', 'Plus tard'], defaultId: 0, cancelId: 1,
 +		});
-+		if (result.response !== 0) return;
++		if (result.response !== 0) {
++			blavoroDeferred = latest;
++			blavoroRemindAt = Date.now() + 24 * 60 * 60 * 1000;
++			return;
++		}
++		accepted = true;
 +		const win = getMainWindow();
 +		try {
 +			stage = 'Téléchargement du paquet';
@@ -219,6 +254,7 @@ index 07f8102..060bd7a 100644
 +		app.quit();
 +	} catch (error) {
 +		log.error('[BLAVORO] Échec de la mise à jour', stage, error);
++		if (automatic && !accepted) return;
 +		await dialog.showMessageBox({
 +			title, type: 'warning', message: 'Échec · ' + stage,
 +			detail: 'Version installée · ' + current + '\nVérifiez votre connexion, l’espace disponible et la publication GitHub. Réessayez plus tard.',
@@ -229,15 +265,27 @@ index 07f8102..060bd7a 100644
 +}
 +
  export function registerIpcHandlers(): void {
++	if (process.platform === 'win32' && app.isPackaged && !process.argv.includes('--fluxer-portable')) {
++		blavoroSchedule(45000);
++	}
 +	ipcMain.handle('blavoro-check-update', (event) => {
 +		requirePrivilegedRendererDocumentSender(event, 'blavoro-check-update');
 +		if (process.platform !== 'win32') return;
-+		blavoroPending ??= blavoroCheckRelease().finally(() => { blavoroPending = null; });
-+		return blavoroPending;
++		return blavoroRequest(false);
 +	});
  	registerVoiceDebugEventSinkPopoutIpcHandlers();
  	registerVoiceBackgroundMediaCacheHandlers();
  	registerFavoritesCopiesHandlers();
+@@ -765,6 +968,9 @@ export function cleanupGatewayTransportHandlers(): void {
+ }
+ 
+ export function cleanupIpcHandlers(_options: {quitting?: boolean} = {}): void {
++	if (blavoroTimer !== null) clearTimeout(blavoroTimer);
++	blavoroTimer = null;
++	ipcMain.removeHandler('blavoro-check-update');
+ 	cleanupDesktopRuntimeConfigHandlers();
+ 	cleanupDesktopInstanceCertificateHandlers();
+ 	browserHandoff?.cleanup();
 diff --git a/fluxer_desktop/src/preload/index.ts b/fluxer_desktop/src/preload/index.ts
 index e92c454..2142295 100644
 --- a/fluxer_desktop/src/preload/index.ts
